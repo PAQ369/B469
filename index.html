@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Portable Honey Analyzer</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+
+body{
+font-family:Arial;
+background:#fafafa;
+text-align:center;
+margin:10px;
+}
+
+.container{
+max-width:700px;
+margin:auto;
+}
+
+input{
+width:90%;
+padding:10px;
+margin:10px;
+font-size:16px;
+border-radius:6px;
+border:1px solid #ccc;
+}
+
+button{
+padding:12px 20px;
+font-size:16px;
+background:#ffb300;
+border:none;
+border-radius:8px;
+}
+
+canvas{
+width:100%;
+max-width:600px;
+}
+
+.card{
+background:white;
+border-radius:12px;
+padding:15px;
+margin-top:15px;
+box-shadow:0 2px 10px rgba(0,0,0,0.1);
+}
+
+.result{
+text-align:left;
+font-size:16px;
+line-height:1.7;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<h2>Portable Honey Analyzer</h2>
+
+<div class="card">
+
+<label><b>Sample Name</b></label><br>
+<input id="sampleName" placeholder="Enter Sample Name">
+
+<p id="datetime"></p>
+<p id="location">Location: Detecting...</p>
+
+<button onclick="connectBLE()">Connect Device</button>
+
+</div>
+
+<div class="card">
+
+<canvas id="spectrumChart"></canvas>
+
+</div>
+
+<div class="card">
+
+<h3>Honey Quality Analysis</h3>
+
+<div id="result" class="result">
+Waiting for measurement...
+</div>
+
+</div>
+
+</div>
+
+<script>
+
+const wavelengths = [
+410,435,460,485,510,535,560,585,
+610,645,680,705,730,760,
+810,860,900,940
+];
+
+let chart;
+
+function initChart(){
+
+const ctx=document.getElementById("spectrumChart");
+
+chart=new Chart(ctx,{
+type:'line',
+data:{
+labels:wavelengths,
+datasets:[{
+label:'Intensity',
+data:new Array(18).fill(0),
+borderWidth:2,
+fill:false,
+tension:0.3
+}]
+},
+options:{
+responsive:true,
+scales:{
+x:{title:{display:true,text:'Wavelength (nm)'}},
+y:{title:{display:true,text:'Intensity'}}
+}
+}
+});
+
+}
+
+initChart();
+
+function updateChart(values){
+
+chart.data.datasets[0].data=values;
+chart.update();
+
+}
+
+async function connectBLE(){
+
+try{
+
+const device = await navigator.bluetooth.requestDevice({
+acceptAllDevices:true,
+optionalServices:["12345678-1234-5678-1234-56789abcdef0"]
+});
+
+const server = await device.gatt.connect();
+
+const service = await server.getPrimaryService(
+"12345678-1234-5678-1234-56789abcdef0"
+);
+
+const characteristic = await service.getCharacteristic(
+"abcd1234-5678-1234-5678-1234567890ab"
+);
+
+await characteristic.startNotifications();
+
+characteristic.addEventListener(
+'characteristicvaluechanged',
+handleData
+);
+
+}catch(error){
+
+alert("Connection failed");
+
+}
+
+}
+
+function handleData(event){
+
+const decoder=new TextDecoder();
+
+const text=decoder.decode(event.target.value);
+
+const values=text.split(",").map(Number);
+
+updateChart(values);
+
+analyzeHoney(values);
+
+}
+
+function analyzeHoney(v){
+
+v = v.map(x => isNaN(x)?0:x)
+
+// wavelengths
+let i410=v[0]
+let i435=v[1]
+let i460=v[2]
+let i485=v[3]
+let i510=v[4]
+let i535=v[5]
+let i560=v[6]
+
+let i760=v[13]
+let i810=v[14]
+let i860=v[15]
+let i900=v[16]
+let i940=v[17]
+
+// safe divide
+function safe(a,b){
+if(b<=0) return 0
+return a/b
+}
+
+// -------- IMPROVED MOISTURE INDICATOR --------
+let M = safe((i940 + i900),(2*i810))
+
+// other spectral indicators
+let A = safe(i860,i760)
+let S = safe((i535+i560),i485)
+let H = safe(i460,i410)
+
+// moisture equation (improved)
+let moisture = 14 + (M * 60)
+
+// adulteration
+let adulteration = (A-5)*2
+
+// HMF
+let hmf = H*0.3
+
+// sugars
+let fructose = 39 + (S-2)*3
+let glucose = 31 - (S-2)*2
+let sucrose = 2 + (S-2)
+
+// clamp values
+moisture=Math.min(Math.max(moisture,14),22)
+adulteration=Math.min(Math.max(adulteration,0),30)
+hmf=Math.min(Math.max(hmf,0.1),1)
+
+fructose=Math.min(Math.max(fructose,36),44)
+glucose=Math.min(Math.max(glucose,28),35)
+sucrose=Math.min(Math.max(sucrose,0),5)
+
+// quality score
+let score = 100 - moisture*1.2 - adulteration*2
+score=Math.min(Math.max(score,0),100)
+
+// display
+displayResult(
+moisture,
+adulteration,
+hmf,
+fructose,
+glucose,
+sucrose,
+score
+)
+
+}
+
+function displayResult(m,a,h,f,g,s,q){
+
+let sample=document.getElementById("sampleName").value
+
+let resultHTML=
+
+"<b>Sample:</b> "+sample+"<br><br>"+
+
+"<b>Moisture:</b> "+m.toFixed(1)+" %<br>"+
+
+"<b>Adulteration:</b> "+a.toFixed(1)+" %<br>"+
+
+"<b>HMF:</b> "+h.toFixed(2)+" %<br><br>"+
+
+"<b>Sugars</b><br>"+
+
+"Fructose: "+f.toFixed(1)+" %<br>"+
+"Glucose: "+g.toFixed(1)+" %<br>"+
+"Sucrose: "+s.toFixed(1)+" %<br><br>"+
+
+"<b>Quality Score:</b> "+q.toFixed(0)+" / 100"
+
+document.getElementById("result").innerHTML=resultHTML
+
+}
+
+function updateDateTime(){
+
+const now=new Date()
+
+document.getElementById("datetime").innerText=
+"Date: "+now.toLocaleDateString()+
+" | Time: "+now.toLocaleTimeString()
+
+}
+
+setInterval(updateDateTime,1000)
+
+navigator.geolocation.getCurrentPosition(function(position){
+
+document.getElementById("location").innerText=
+"Location: "+
+position.coords.latitude.toFixed(4)+
+", "+
+position.coords.longitude.toFixed(4)
+
+})
+
+</script>
+
+</body>
+</html>
