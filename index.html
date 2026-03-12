@@ -3,7 +3,6 @@
 <head>
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
 <title>Portable Honey Analyzer</title>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -59,7 +58,6 @@ line-height:1.7;
 }
 
 </style>
-
 </head>
 
 <body>
@@ -81,9 +79,7 @@ line-height:1.7;
 </div>
 
 <div class="card">
-
 <canvas id="spectrumChart"></canvas>
-
 </div>
 
 <div class="card">
@@ -100,17 +96,17 @@ Waiting for measurement...
 
 <script>
 
-const wavelengths = [
+const wavelengths=[
 410,435,460,485,510,535,560,585,
 610,645,680,705,730,760,
 810,860,900,940
-];
+]
 
-let chart;
+let chart
 
 function initChart(){
 
-const ctx=document.getElementById("spectrumChart");
+const ctx=document.getElementById("spectrumChart")
 
 chart=new Chart(ctx,{
 type:'line',
@@ -131,64 +127,60 @@ x:{title:{display:true,text:'Wavelength (nm)'}},
 y:{title:{display:true,text:'Intensity'}}
 }
 }
-});
+})
 
 }
 
-initChart();
+initChart()
 
 function updateChart(values){
-
-chart.data.datasets[0].data=values;
-chart.update();
-
+chart.data.datasets[0].data=values
+chart.update()
 }
 
 async function connectBLE(){
 
 try{
 
-const device = await navigator.bluetooth.requestDevice({
+const device=await navigator.bluetooth.requestDevice({
 acceptAllDevices:true,
 optionalServices:["12345678-1234-5678-1234-56789abcdef0"]
-});
+})
 
-const server = await device.gatt.connect();
+const server=await device.gatt.connect()
 
-const service = await server.getPrimaryService(
+const service=await server.getPrimaryService(
 "12345678-1234-5678-1234-56789abcdef0"
-);
+)
 
-const characteristic = await service.getCharacteristic(
+const characteristic=await service.getCharacteristic(
 "abcd1234-5678-1234-5678-1234567890ab"
-);
+)
 
-await characteristic.startNotifications();
+await characteristic.startNotifications()
 
 characteristic.addEventListener(
 'characteristicvaluechanged',
 handleData
-);
+)
 
 }catch(error){
-
-alert("Connection failed");
-
+alert("Connection failed")
 }
 
 }
 
 function handleData(event){
 
-const decoder=new TextDecoder();
+const decoder=new TextDecoder()
 
-const text=decoder.decode(event.target.value);
+const text=decoder.decode(event.target.value)
 
-const values=text.split(",").map(Number);
+const values=text.split(",").map(Number)
 
-updateChart(values);
+updateChart(values)
 
-analyzeHoney(values);
+analyzeHoney(values)
 
 }
 
@@ -196,7 +188,7 @@ function analyzeHoney(v){
 
 v = v.map(x => isNaN(x)?0:x)
 
-// wavelengths
+// RAW spectral values
 let i410=v[0]
 let i435=v[1]
 let i460=v[2]
@@ -211,48 +203,61 @@ let i860=v[15]
 let i900=v[16]
 let i940=v[17]
 
-// safe divide
-function safe(a,b){
-if(b<=0) return 0
-return a/b
-}
+// ---------------- MOISTURE ----------------
+// Water absorption near 940 nm
 
-// -------- IMPROVED MOISTURE INDICATOR --------
-let M = safe((i940 + i900),(2*i810))
+let moistureSlope = (i940 - i810)
 
-// other spectral indicators
-let A = safe(i860,i760)
-let S = safe((i535+i560),i485)
-let H = safe(i460,i410)
+let moisture = 18 + (moistureSlope / 800)
 
-// moisture equation (improved)
-let moisture = 14 + (M * 60)
 
-// adulteration
-let adulteration = (A-5)*2
+// ---------------- ADULTERATION ----------------
+// Full NIR slope
 
-// HMF
-let hmf = H*0.3
+let nirSlope = (i900 - i760)
 
-// sugars
-let fructose = 39 + (S-2)*3
-let glucose = 31 - (S-2)*2
-let sucrose = 2 + (S-2)
+let adulteration = 6 + (nirSlope / 1200)
 
-// clamp values
+
+// ---------------- HMF ----------------
+// Visible browning slope
+
+let colorSlope = (i460 - i410)
+
+let hmf = 6 + (colorSlope / 1500)
+
+
+// ---------------- SUGARS (normalized) ----------------
+
+let sum=v.reduce((a,b)=>a+b,0)
+let n=v.map(x=>x/sum)
+
+let sugarSlope = (n[5] - n[3])
+
+let fructose = 38 + (sugarSlope*200)
+let glucose = 31 - (sugarSlope*150)
+let sucrose = 2 + (sugarSlope*40)
+
+
+// ---------------- CLAMP VALUES ----------------
+
 moisture=Math.min(Math.max(moisture,14),22)
 adulteration=Math.min(Math.max(adulteration,0),30)
-hmf=Math.min(Math.max(hmf,0.1),1)
+hmf=Math.min(Math.max(hmf,3),12)
 
 fructose=Math.min(Math.max(fructose,36),44)
 glucose=Math.min(Math.max(glucose,28),35)
 sucrose=Math.min(Math.max(sucrose,0),5)
 
-// quality score
-let score = 100 - moisture*1.2 - adulteration*2
+
+// ---------------- QUALITY SCORE ----------------
+
+let score = 100 - moisture*1.2 - adulteration*2 - hmf*0.3
 score=Math.min(Math.max(score,0),100)
 
-// display
+
+// ---------------- DISPLAY ----------------
+
 displayResult(
 moisture,
 adulteration,
