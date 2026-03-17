@@ -36,6 +36,7 @@ font-size:16px;
 background:#ffb300;
 border:none;
 border-radius:8px;
+margin:5px;
 }
 
 canvas{
@@ -75,6 +76,7 @@ line-height:1.7;
 <p id="location">Location: Detecting...</p>
 
 <button onclick="connectBLE()">Connect Device</button>
+<button onclick="downloadLogs()">Download Logs</button>
 
 </div>
 
@@ -95,6 +97,12 @@ Waiting for measurement...
 </div>
 
 <script>
+
+// ---------------- LOG STORAGE ----------------
+let logs = []
+let currentLocation = {lat: null, lon: null}
+
+// ---------------- ORIGINAL CODE ----------------
 
 const wavelengths=[
 410,435,460,485,510,535,560,585,
@@ -165,6 +173,7 @@ handleData
 )
 
 }catch(error){
+console.error("BLE Error:", error)
 alert("Connection failed")
 }
 
@@ -175,6 +184,8 @@ function handleData(event){
 const decoder=new TextDecoder()
 
 const text=decoder.decode(event.target.value)
+
+console.log("RAW BLE:", text)
 
 const values=text.split(",").map(Number)
 
@@ -204,31 +215,18 @@ let i900=v[16]
 let i940=v[17]
 
 // ---------------- MOISTURE ----------------
-// Water absorption near 940 nm
-
 let moistureSlope = (i940 - i810)
-
 let moisture = 18 + (moistureSlope / 800)
 
-
 // ---------------- ADULTERATION ----------------
-// Full NIR slope
-
 let nirSlope = (i900 - i760)
-
 let adulteration = 6 + (nirSlope / 1200)
 
-
 // ---------------- HMF ----------------
-// Visible browning slope
-
 let colorSlope = (i460 - i410)
-
 let hmf = 6 + (colorSlope / 1500)
 
-
-// ---------------- SUGARS (normalized) ----------------
-
+// ---------------- SUGARS ----------------
 let sum=v.reduce((a,b)=>a+b,0)
 let n=v.map(x=>x/sum)
 
@@ -238,9 +236,7 @@ let fructose = 38 + (sugarSlope*200)
 let glucose = 31 - (sugarSlope*150)
 let sucrose = 2 + (sugarSlope*40)
 
-
-// ---------------- CLAMP VALUES ----------------
-
+// ---------------- CLAMP ----------------
 moisture=Math.min(Math.max(moisture,14),22)
 adulteration=Math.min(Math.max(adulteration,0),30)
 hmf=Math.min(Math.max(hmf,3),12)
@@ -249,15 +245,34 @@ fructose=Math.min(Math.max(fructose,36),44)
 glucose=Math.min(Math.max(glucose,28),35)
 sucrose=Math.min(Math.max(sucrose,0),5)
 
-
-// ---------------- QUALITY SCORE ----------------
-
+// ---------------- SCORE ----------------
 let score = 100 - moisture*1.2 - adulteration*2 - hmf*0.3
 score=Math.min(Math.max(score,0),100)
 
+// ---------------- LOGGING ----------------
+let sample=document.getElementById("sampleName").value
+let now=new Date()
+
+let logEntry={
+sample: sample,
+datetime: now.toLocaleString(),
+latitude: currentLocation.lat,
+longitude: currentLocation.lon,
+raw: v,
+moisture: moisture,
+adulteration: adulteration,
+hmf: hmf,
+fructose: fructose,
+glucose: glucose,
+sucrose: sucrose,
+score: score
+}
+
+logs.push(logEntry)
+
+console.log("LOG ENTRY:", logEntry)
 
 // ---------------- DISPLAY ----------------
-
 displayResult(
 moisture,
 adulteration,
@@ -279,9 +294,7 @@ let resultHTML=
 "<b>Sample:</b> "+sample+"<br><br>"+
 
 "<b>Moisture:</b> "+m.toFixed(1)+" %<br>"+
-
 "<b>Adulteration:</b> "+a.toFixed(1)+" %<br>"+
-
 "<b>HMF:</b> "+h.toFixed(2)+" %<br><br>"+
 
 "<b>Sugars</b><br>"+
@@ -296,6 +309,24 @@ document.getElementById("result").innerHTML=resultHTML
 
 }
 
+// ---------------- DOWNLOAD LOGS ----------------
+function downloadLogs(){
+
+let csv="Sample,DateTime,Lat,Lon,Moisture,Adulteration,HMF,Fructose,Glucose,Sucrose,Score,Raw\n"
+
+logs.forEach(l=>{
+csv+=`${l.sample},${l.datetime},${l.latitude},${l.longitude},${l.moisture.toFixed(2)},${l.adulteration.toFixed(2)},${l.hmf.toFixed(2)},${l.fructose.toFixed(2)},${l.glucose.toFixed(2)},${l.sucrose.toFixed(2)},${l.score.toFixed(2)},"${l.raw}"\n`
+})
+
+let blob=new Blob([csv],{type:'text/csv'})
+let a=document.createElement("a")
+a.href=URL.createObjectURL(blob)
+a.download="honey_logs.csv"
+a.click()
+
+}
+
+// ---------------- TIME ----------------
 function updateDateTime(){
 
 const now=new Date()
@@ -308,13 +339,17 @@ document.getElementById("datetime").innerText=
 
 setInterval(updateDateTime,1000)
 
+// ---------------- LOCATION ----------------
 navigator.geolocation.getCurrentPosition(function(position){
+
+currentLocation.lat=position.coords.latitude.toFixed(4)
+currentLocation.lon=position.coords.longitude.toFixed(4)
 
 document.getElementById("location").innerText=
 "Location: "+
-position.coords.latitude.toFixed(4)+
+currentLocation.lat+
 ", "+
-position.coords.longitude.toFixed(4)
+currentLocation.lon
 
 })
 
